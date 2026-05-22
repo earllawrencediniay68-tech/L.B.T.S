@@ -228,6 +228,7 @@ function renderAppLayout(user: User) {
           <button class="tab-btn" data-tab="books">📖 Books</button>
           <button class="tab-btn" data-tab="borrowers">👥 Borrowers</button>
           <button class="tab-btn" data-tab="transactions">🔁 Transactions</button>
+          <button class="tab-btn" data-tab="system">👥 System View</button>
         </nav>
         
         <div class="user-profile-badge">
@@ -337,6 +338,8 @@ async function switchTab(tabName: string) {
       await renderBorrowers(main);
     } else if (tabName === 'transactions') {
       await renderTransactions(main);
+    } else if (tabName === 'system') {
+      await renderSystemView(main);
     }
   } catch (err: any) {
     showToast(err.message || 'Error loading view', 'error');
@@ -1434,4 +1437,190 @@ function setupCoverUpload(fileInputId: string, zoneId: string, hiddenInputId: st
     reader.readAsDataURL(file);
   }
 }
+
+async function renderSystemView(container: HTMLElement) {
+  const [booksList, borrowersList] = await Promise.all([
+    api.getAllBooks(),
+    api.getAllBorrowers()
+  ]);
+
+  // Group books by userId
+  const booksByUserId: Record<string, { creatorName: string; list: api.Book[] }> = {};
+  booksList.forEach(b => {
+    const uid = b.userId || 'unknown';
+    const name = b.creatorName || (uid === currentUser?.uid ? (currentUser.displayName || currentUser.email || 'You') : 'Anonymous User');
+    if (!booksByUserId[uid]) {
+      booksByUserId[uid] = { creatorName: name, list: [] };
+    }
+    booksByUserId[uid].list.push(b);
+  });
+
+  // Group borrowers by userId
+  const borrowersByUserId: Record<string, { creatorName: string; list: api.Borrower[] }> = {};
+  borrowersList.forEach(b => {
+    const uid = b.userId || 'unknown';
+    const name = b.creatorName || (uid === currentUser?.uid ? (currentUser.displayName || currentUser.email || 'You') : 'Anonymous User');
+    if (!borrowersByUserId[uid]) {
+      borrowersByUserId[uid] = { creatorName: name, list: [] };
+    }
+    borrowersByUserId[uid].list.push(b);
+  });
+
+  // Collect all unique userIds
+  const allUserIds = Array.from(new Set([
+    ...Object.keys(booksByUserId),
+    ...Object.keys(borrowersByUserId)
+  ]));
+
+  if (allUserIds.length === 0) {
+    container.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">👥</div>
+        <div class="empty-title">No system contributions found</div>
+        <div class="empty-subtitle">No users have contributed any books or borrowers yet.</div>
+      </div>
+    `;
+    return;
+  }
+
+  // Generate user overview stats for the sidebar
+  const userStats = allUserIds.map(uid => {
+    const bookGroup = booksByUserId[uid];
+    const borrowerGroup = borrowersByUserId[uid];
+    const creatorName = bookGroup?.creatorName || borrowerGroup?.creatorName || 'Anonymous User';
+    const booksCount = bookGroup?.list.length || 0;
+    const borrowersCount = borrowerGroup?.list.length || 0;
+
+    return {
+      uid,
+      creatorName,
+      booksCount,
+      borrowersCount
+    };
+  }).sort((a, b) => (b.booksCount + b.borrowersCount) - (a.booksCount + a.borrowersCount)); // Sort by contribution quantity
+
+  container.innerHTML = `
+    <h2 class="section-header">
+      <span>👥 System & Users Overview</span>
+    </h2>
+
+    <div class="system-layout">
+      <!-- Left sidebar: Users list -->
+      <div class="system-user-list" id="system-user-list">
+        ${userStats.map((u, index) => `
+          <div class="system-user-card ${index === 0 ? 'active' : ''}" data-uid="${u.uid}">
+            <span style="font-size: 1.5rem;">👤</span>
+            <div class="system-user-info">
+              <span class="system-user-title">${u.creatorName}</span>
+              <span class="system-user-meta">📚 ${u.booksCount} books • 👥 ${u.borrowersCount} borrowers</span>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+
+      <!-- Right panel: Active user contributions details -->
+      <div class="system-detail-panel" id="system-detail-panel">
+        <!-- Rendered dynamically depending on the selected user card -->
+      </div>
+    </div>
+  `;
+
+  // Function to render active user's details on the right panel
+  const renderDetailPanel = (uid: string) => {
+    const userStat = userStats.find(u => u.uid === uid)!;
+    const userBooks = booksByUserId[uid]?.list || [];
+    const userBorrowers = borrowersByUserId[uid]?.list || [];
+
+    const detailContainer = document.getElementById('system-detail-panel')!;
+    detailContainer.innerHTML = `
+      <div class="card" style="margin-bottom: 0px;">
+        <h3 class="card-title" style="margin-bottom: 0px;">
+          <span>👤 ${userStat.creatorName}'s Contributions</span>
+        </h3>
+        <p style="font-size: 0.85rem; color: var(--text-secondary); margin-top: 0.5rem;">
+          View read-only assets added to L.B.T.S by this librarian. Actions (editing, deleting, lending) are not permitted on assets created by other users.
+        </p>
+      </div>
+
+      <!-- Books Grid (Read-Only) -->
+      <div class="system-books-section">
+        <h4 style="font-size: 1.1rem; font-weight: 700;">📚 Contributed Books (${userBooks.length})</h4>
+        ${userBooks.length === 0 ? `
+          <div style="padding: 2rem; text-align: center; color: var(--text-muted); background: rgba(255, 255, 255, 0.01); border: 1px dashed var(--border-color); border-radius: var(--radius-md);">
+            No books contributed.
+          </div>
+        ` : `
+          <div class="system-book-grid">
+            ${userBooks.map(book => {
+              return `
+                <div class="system-book-card">
+                  <div class="system-book-cover">
+                    ${book.cover_url ? `<img src="${book.cover_url}" alt="${book.title}">` : ''}
+                  </div>
+                  <div class="system-book-info">
+                    <span class="system-book-title" title="${book.title}">${book.title}</span>
+                    <span class="system-book-author" title="${book.author}">${book.author}</span>
+                  </div>
+                  <div class="system-book-meta">
+                    <span>Stock: ${book.available_copies} / ${book.total_copies}</span>
+                    <span>${book.published_year || 'Unknown'}</span>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+      </div>
+
+      <!-- Borrowers Table (Read-Only) -->
+      <div class="system-books-section">
+        <h4 style="font-size: 1.1rem; font-weight: 700;">👥 Contributed Borrowers (${userBorrowers.length})</h4>
+        ${userBorrowers.length === 0 ? `
+          <div style="padding: 2rem; text-align: center; color: var(--text-muted); background: rgba(255, 255, 255, 0.01); border: 1px dashed var(--border-color); border-radius: var(--radius-md);">
+            No borrowers registered.
+          </div>
+        ` : `
+          <div class="card borrower-table-card" style="padding: 0px; overflow: hidden;">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Phone</th>
+                  <th>Registered</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${userBorrowers.map(b => `
+                  <tr>
+                    <td class="borrower-name-cell">${b.name}</td>
+                    <td class="borrower-email-cell">${b.email}</td>
+                    <td class="borrower-phone-cell">${b.phone || 'N/A'}</td>
+                    <td style="font-size: 0.8rem; color: var(--text-muted);">${new Date(b.created_at).toLocaleDateString()}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        `}
+      </div>
+    `;
+  };
+
+  // Render first user details by default
+  renderDetailPanel(userStats[0].uid);
+
+  // Set up click handlers on user cards
+  const userCards = container.querySelectorAll('.system-user-card');
+  userCards.forEach(card => {
+    card.addEventListener('click', (e) => {
+      userCards.forEach(c => c.classList.remove('active'));
+      const activeCard = e.currentTarget as HTMLElement;
+      activeCard.classList.add('active');
+      const uid = activeCard.getAttribute('data-uid')!;
+      renderDetailPanel(uid);
+    });
+  });
+}
+
 

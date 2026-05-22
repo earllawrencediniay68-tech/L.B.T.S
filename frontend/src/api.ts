@@ -30,6 +30,7 @@ export interface Book {
   created_at: string;
   updated_at: string;
   userId?: string;
+  creatorName?: string;
 }
 
 export interface Borrower {
@@ -39,6 +40,7 @@ export interface Borrower {
   phone: string | null;
   created_at: string;
   userId?: string;
+  creatorName?: string;
 }
 
 export interface Transaction {
@@ -123,6 +125,9 @@ export async function createBook(data: Partial<Book>): Promise<Book> {
   const copies = data.total_copies || 1;
   const now = new Date().toISOString();
   
+  const user = auth.currentUser;
+  const creatorName = user ? (user.displayName || user.email || 'Anonymous') : 'Anonymous';
+
   const bookData: Omit<Book, 'id'> = {
     title: data.title || '',
     author: data.author || '',
@@ -135,7 +140,8 @@ export async function createBook(data: Partial<Book>): Promise<Book> {
     published_year: data.published_year || null,
     created_at: now,
     updated_at: now,
-    userId: uid
+    userId: uid,
+    creatorName: creatorName
   };
 
   await setDoc(doc(db, 'books', id), bookData);
@@ -231,12 +237,17 @@ export async function createBorrower(data: { name: string; email: string; phone?
   if (emailExists) throw new Error('Email already exists');
 
   const id = crypto.randomUUID();
+  
+  const user = auth.currentUser;
+  const creatorName = user ? (user.displayName || user.email || 'Anonymous') : 'Anonymous';
+
   const borrowerData: Omit<Borrower, 'id'> = {
     name: data.name,
     email: data.email,
     phone: data.phone || null,
     created_at: new Date().toISOString(),
-    userId: uid
+    userId: uid,
+    creatorName: creatorName
   };
 
   await setDoc(doc(db, 'borrowers', id), borrowerData);
@@ -589,4 +600,26 @@ export async function seedBooks(): Promise<void> {
   });
   
   await batch.commit();
+}
+
+// Fetch all books across all users (for System View/Admin)
+export async function getAllBooks(): Promise<Book[]> {
+  const booksRef = collection(db, 'books');
+  const snap = await getDocs(booksRef);
+  const list: Book[] = [];
+  snap.forEach(docSnap => {
+    list.push({ id: docSnap.id, ...docSnap.data() } as Book);
+  });
+  return list.sort((a, b) => a.title.localeCompare(b.title));
+}
+
+// Fetch all borrowers across all users (for System View/Admin)
+export async function getAllBorrowers(): Promise<Borrower[]> {
+  const borrowersRef = collection(db, 'borrowers');
+  const snap = await getDocs(borrowersRef);
+  const list: Borrower[] = [];
+  snap.forEach(docSnap => {
+    list.push({ id: docSnap.id, ...docSnap.data() } as Borrower);
+  });
+  return list.sort((a, b) => a.name.localeCompare(b.name));
 }
